@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Orthie</title>
+    <meta name="description" content="Trace letters and numbers with a friendly picture to cheer you on." />
+    <meta name="theme-color" content="#7fd1f0" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Orthie" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="menu">
+      <h1>Orthie</h1>
+      <div id="modes">
+        <button data-mode="letters"><b>Aa</b></button>
+        <button data-mode="digits"><b>123</b></button>
+        <button data-mode="both"><b>Aa 123</b></button>
+      </div>
+    </div>
+
+    <div id="game" hidden>
+      <section id="left">
+        <div id="pic"></div>
+        <div id="word"></div>
+      </section>
+      <section id="right">
+        <div id="pad"><canvas id="ink"></canvas></div>
+      </section>
+      <button id="skip" aria-label="Next" hidden>⏭</button>
+    </div>
+    <button id="back" aria-label="Back to menu" hidden>🏠</button>
+    <div id="confetti"></div>
+    <div id="rotate">🔄<br />Turn me sideways</div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>
