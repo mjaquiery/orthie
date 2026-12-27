@@ -2,3 +2,6 @@
 
 2026-12-02 - 0.5FTE:
 - designed and built first playable Orthie: tracing pad with fading ink, guide outline and stroke animation, scoring, excited/celebrating pictures, speech and chime, menu, tests
+
+2026-12-27:
+- replaced the freehand tracing pad with a tap/drag pixel grid (20x30 letters, 8x12 digits); rough, to test the concept

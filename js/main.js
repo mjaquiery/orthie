@@ -1,24 +1,23 @@
 import { GLYPHS } from './glyphs.js';
-import { makeTarget, score } from './score.js';
+import { GRIDS, line, rasterise, makePixelTarget, judge } from './pixels.js';
 import { WORDS, SOUNDS, NUMBER_WORDS, COUNT_THEMES, BLOCK_COLOURS } from './data.js';
 import { speak, stopSpeech, unlockAudio, chime } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
-const [menu, game, pic, word, pad, cv, skip, back, confetti] = ['menu', 'game', 'pic', 'word', 'pad', 'ink', 'skip', 'back', 'confetti'].map($);
+const [menu, game, pic, word, pad, cv, skip, wipe, back, confetti] = ['menu', 'game', 'pic', 'word', 'pad', 'ink', 'skip', 'wipe', 'back', 'confetti'].map($);
 const ctx = cv.getContext('2d');
 
-const IDLE_GUIDE = 10; // s without touch before the outline appears
-const IDLE_ANIM = 20; // s without touch before the strokes animate
-const FADE_AT = 10; // s a mark stays solid
-const FADE_LEN = 3; // s it then takes to fade out
+const IDLE_GUIDE = 10; // s without touch before the guide pixels appear
+const IDLE_ANIM = 20; // s without touch before the guide draws itself
 const NEXT_MS = 5000;
-const INK = '#ff5d8f';
+const [WHITE, BLACK, GRID, GUIDE, DEMO] = ['#fff', '#111', '#d5d2e3', '#cfc4ee', '#ffb703'];
+const RAINBOW = ['#ff5d8f', '#ffb703', '#43d17a', '#3fa7ff', '#a66cff'];
 
 let mode;
 let round = null; // current round, null in the menu
-let layoutInfo; // { w, h, scale, ox, oy, px, guide }
-const pointers = new Map(); // pointerId -> stroke being drawn
+let cell = 0; // canvas pixels per grid pixel
+const pointers = new Map(); // pointerId -> last grid pixel touched
 let lastEval = 0;
 
 /* ---------- rounds ---------- */
@@ -103,8 +102,8 @@ function newRound() {
   word.replaceChildren();
   skip.hidden = true;
   pointers.clear();
-  const strokes = GLYPHS[t.ch];
-  round = { ...t, target: makeTarget(strokes), ink: [], lastTouch: performance.now(), guideShown: false, guideA: 0, done: false, lvl: 0 };
+  wipe.hidden = false;
+  round = { ...t, target: makePixelTarget(GLYPHS[t.ch], GRIDS[t.kind]), black: new Map(), lastTouch: performance.now(), guideShown: false, guideA: 0, done: false, lvl: 0 };
   layout();
   speakTarget();
 }
@@ -126,6 +125,7 @@ function celebrate() {
     confetti.append(s);
   }
   skip.hidden = false;
+  wipe.hidden = true;
   r.timer = setTimeout(newRound, NEXT_MS);
 }
 
@@ -140,10 +140,10 @@ function evaluate() {
   const r = round;
   if (!r || r.done) return;
   lastEval = performance.now();
-  const sc = score(r.target, r.ink.map((s) => s.map((p) => [p.x, p.y])));
+  const sc = judge(r.target, [...r.black.values()]);
   setLevel(sc.progress);
-  if (sc.done) {
-    r.fit = sc.fit;
+  if (sc.done && !pointers.size) { // let the child finish the stroke first
+    r.perfect = rasterise(r.target.strokes, sc.fit); // where, and as big as, the child drew it
     celebrate();
   }
 }
@@ -152,132 +152,16 @@ function evaluate() {
 
 function layout() {
   if (!round) return;
-  const { width: w, height: h } = pad.getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  cv.width = w * dpr;
-  cv.height = h * dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const { b, size, strokes } = round.target;
-  const scale = Math.min((w * 0.7) / Math.max(b.w, 0.01), (h * 0.75) / Math.max(b.h, 0.01));
-  const ox = (w - b.w * scale) / 2 - b.minX * scale;
-  const oy = (h - b.h * scale) / 2 - b.minY * scale;
-  const px = strokes.map((s) => s.map(([x, y]) => [ox + x * scale, oy + y * scale]));
-  const inkW = size * scale * 0.09;
-  // Hollow outline of the letter, drawn once and faded in as needed.
-  const guide = document.createElement('canvas');
-  guide.width = w * dpr;
-  guide.height = h * dpr;
-  const g = guide.getContext('2d');
-  g.scale(dpr, dpr);
-  g.lineCap = g.lineJoin = 'round';
-  const trace = (width, style, op) => {
-    g.globalCompositeOperation = op;
-    g.lineWidth = width;
-    g.strokeStyle = style;
-    for (const s of px) {
-      g.beginPath();
-      s.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-      if (s.length === 1) g.lineTo(s[0][0] + 0.01, s[0][1]);
-      g.stroke();
-    }
-  };
-  const gw = size * scale * 0.2;
-  trace(gw, '#8e7cc3', 'source-over');
-  trace(gw - 12, '#000', 'destination-out');
-  trace(gw - 12, 'rgba(142,124,195,.14)', 'source-over');
-  layoutInfo = { w, h, scale, ox, oy, px, guide, inkW, gw };
+  const { cols, rows } = round.target.grid;
+  // Whole-number cells, so every grid pixel is exactly the same size and stays crisp.
+  cell = Math.max(1, Math.floor((pad.clientHeight * Math.min(window.devicePixelRatio || 1, 2)) / rows));
+  cv.width = cols * cell;
+  cv.height = rows * cell;
 }
 
-function drawPartial(pts, frac) {
-  const L = [0];
-  for (let i = 1; i < pts.length; i++) L.push(L[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-  const goal = L[L.length - 1] * frac;
-  let head = pts[0];
-  ctx.beginPath();
-  ctx.moveTo(...head);
-  for (let i = 1; i < pts.length; i++) {
-    if (L[i] <= goal) ctx.lineTo(...(head = pts[i]));
-    else {
-      const f = (goal - L[i - 1]) / (L[i] - L[i - 1]);
-      ctx.lineTo(...(head = [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f]));
-      break;
-    }
-  }
-  ctx.stroke();
-  return head;
-}
-
-function drawGuideAnimation(t) {
-  const { px, gw } = layoutInfo;
-  const per = 1.8;
-  const tt = t % (px.length * per + 1);
-  ctx.strokeStyle = '#ffb703';
-  ctx.lineWidth = gw * 0.45;
-  let head;
-  px.forEach((s, i) => {
-    if (tt >= i * per) head = drawPartial(s, Math.min(1, (tt - i * per) / 1.4));
-  });
-  ctx.fillStyle = '#fb8500';
-  ctx.beginPath();
-  ctx.arc(head[0], head[1], gw * 0.3, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawInk(now, fade) {
-  const { inkW, w, h, ox, oy, scale } = layoutInfo;
-  ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.lineWidth = inkW;
-  ctx.strokeStyle = ctx.fillStyle = INK;
-  const P = (p) => [ox + p.x * scale, oy + p.y * scale];
-  for (const s of round.ink) {
-    if (s.length === 1) {
-      ctx.globalAlpha = fade;
-      ctx.beginPath();
-      ctx.arc(...P(s[0]), inkW / 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    let open = false;
-    for (let i = 1; i < s.length; i++) {
-      const age = (now - s[i].t) / 1000;
-      const a = age < FADE_AT ? 1 : 1 - (age - FADE_AT) / FADE_LEN;
-      if (a === 1) {
-        if (!open) {
-          ctx.globalAlpha = fade;
-          ctx.beginPath();
-          ctx.moveTo(...P(s[i - 1]));
-          open = true;
-        }
-        ctx.lineTo(...P(s[i]));
-      } else {
-        if (open) ctx.stroke();
-        open = false;
-        ctx.globalAlpha = a * fade;
-        ctx.beginPath();
-        ctx.moveTo(...P(s[i - 1]));
-        ctx.lineTo(...P(s[i]));
-        ctx.stroke();
-      }
-    }
-    if (open) ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-}
-
-function drawPerfect(a) {
-  const { w, h, gw, ox, oy, scale } = layoutInfo;
-  const { m, tx, ty } = round.fit; // draw the perfect letter where, and as big as, the child drew it
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  ['#ff5d8f', '#ffb703', '#43d17a', '#3fa7ff', '#a66cff'].forEach((c, i, all) => grad.addColorStop(i / (all.length - 1), c));
-  ctx.globalAlpha = a;
-  ctx.strokeStyle = grad;
-  ctx.lineWidth = gw * 0.55 * m;
-  ctx.lineCap = ctx.lineJoin = 'round';
-  for (const s of round.target.strokes) {
-    ctx.beginPath();
-    s.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](ox + (x * m + tx) * scale, oy + (y * m + ty) * scale));
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
+function fillCell([x, y], colour) {
+  ctx.fillStyle = colour;
+  ctx.fillRect(x * cell, y * cell, cell - 1, cell - 1); // the 1px left over is the grid line
 }
 
 let lastFrame = 0;
@@ -286,48 +170,63 @@ function frame(now) {
   const dt = (now - lastFrame) / 1000;
   lastFrame = now;
   const r = round;
-  if (!r || !layoutInfo) return;
-  ctx.clearRect(0, 0, layoutInfo.w, layoutInfo.h);
+  if (!r || !cell) return;
+  const { grid, cells } = r.target;
+  ctx.fillStyle = GRID;
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  for (let y = 0; y < grid.rows; y++) for (let x = 0; x < grid.cols; x++) fillCell([x, y], WHITE);
+
   if (r.done) {
+    // The child's pixels give way to a perfect rainbow version, drawn pixel by pixel.
     const t = (now - r.doneAt) / 1000;
-    drawInk(now, Math.max(0, 1 - t / 0.4));
-    drawPerfect(Math.min(1, t / 0.4));
+    ctx.globalAlpha = Math.max(0, 1 - t / 0.8);
+    for (const p of r.black.values()) fillCell(p, BLACK);
+    ctx.globalAlpha = 1;
+    r.perfect.slice(0, Math.ceil((t / 0.8) * r.perfect.length)).forEach((p) => fillCell(p, RAINBOW[Math.floor(p[1] / (grid.rows / 10) + t * 6) % RAINBOW.length]));
     return;
   }
-  const active = [...pointers.values()];
-  r.ink = r.ink.filter((s) => (s.length && now - s[s.length - 1].t < (FADE_AT + FADE_LEN) * 1000) || active.includes(s));
+
   const idle = pointers.size ? 0 : (now - r.lastTouch) / 1000;
   if (idle >= IDLE_GUIDE) r.guideShown = true;
   r.guideA = r.guideShown ? Math.min(1, r.guideA + dt / 1.5) : 0;
   ctx.globalAlpha = r.guideA;
-  ctx.drawImage(layoutInfo.guide, 0, 0, layoutInfo.w, layoutInfo.h);
+  for (const p of cells) fillCell(p, GUIDE);
   ctx.globalAlpha = 1;
-  if (r.guideShown && idle >= IDLE_ANIM) drawGuideAnimation(idle - IDLE_ANIM);
-  drawInk(now, 1);
+  for (const p of r.black.values()) fillCell(p, BLACK);
+  if (idle >= IDLE_ANIM) {
+    const t = (idle - IDLE_ANIM) % 4; // 3s to draw, 1s to admire
+    cells.slice(0, Math.ceil((t / 3) * cells.length)).forEach((p) => fillCell(p, DEMO));
+  }
 }
 
 /* ---------- input ---------- */
 
-function addPoint(e, stroke) {
+const cellAt = (e) => {
   const rect = cv.getBoundingClientRect();
-  const { ox, oy, scale } = layoutInfo;
-  stroke.push({ x: (e.clientX - rect.left - ox) / scale, y: (e.clientY - rect.top - oy) / scale, t: performance.now() });
+  const { cols, rows } = round.target.grid;
+  return [Math.floor(((e.clientX - rect.left) / rect.width) * cols), Math.floor(((e.clientY - rect.top) / rect.height) * rows)];
+};
+
+/** Turn everything between the last touched pixel and this one black. */
+function paint(e) {
+  const { cols, rows } = round.target.grid;
+  const to = cellAt(e);
+  for (const p of line(pointers.get(e.pointerId) ?? to, to)) {
+    if (p[0] >= 0 && p[1] >= 0 && p[0] < cols && p[1] < rows) round.black.set(p.join(), p);
+  }
+  pointers.set(e.pointerId, to);
+  round.lastTouch = performance.now();
 }
 
 cv.addEventListener('pointerdown', (e) => {
   if (!round || round.done) return;
   cv.setPointerCapture(e.pointerId);
-  const s = [];
-  pointers.set(e.pointerId, s);
-  round.ink.push(s);
-  addPoint(e, s);
-  round.lastTouch = performance.now();
+  paint(e);
 });
 cv.addEventListener('pointermove', (e) => {
-  const s = pointers.get(e.pointerId);
-  if (!s) return;
-  for (const ev of e.getCoalescedEvents?.() ?? [e]) addPoint(ev, s);
-  round.lastTouch = performance.now();
+  if (!pointers.has(e.pointerId)) return;
+  const events = e.getCoalescedEvents?.() ?? [];
+  for (const ev of events.length ? events : [e]) paint(ev);
   if (performance.now() - lastEval > 250) evaluate();
 });
 const lift = (e) => {
@@ -360,6 +259,13 @@ function toMenu() {
 for (const b of menu.querySelectorAll('[data-mode]')) b.addEventListener('click', () => start(b.dataset.mode));
 back.addEventListener('click', toMenu);
 skip.addEventListener('click', newRound);
+wipe.addEventListener('click', () => {
+  if (!round || round.done) return;
+  round.black.clear();
+  pointers.clear();
+  round.lastTouch = performance.now();
+  setLevel(0);
+});
 pic.addEventListener('click', () => round && !round.done && speakTarget());
 new ResizeObserver(layout).observe(pad);
 requestAnimationFrame(frame);
