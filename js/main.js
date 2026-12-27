@@ -1,5 +1,6 @@
 import { GLYPHS } from './glyphs.js';
 import { GRIDS, line, rasterise, makePixelTarget, judge } from './pixels.js';
+import { looksLike } from './recognise.js';
 import { WORDS, SOUNDS, NUMBER_WORDS, COUNT_THEMES, BLOCK_COLOURS } from './data.js';
 import { speak, stopSpeech, unlockAudio, chime } from './audio.js';
 
@@ -11,6 +12,7 @@ const ctx = cv.getContext('2d');
 const IDLE_GUIDE = 10; // s without touch before the guide pixels appear
 const IDLE_ANIM = 20; // s without touch before the guide draws itself
 const NEXT_MS = 5000;
+const SETTLE_MS = 900; // a digit is judged once the finger has been off this long, as half an 8 can pass for one
 const [WHITE, BLACK, GRID, GUIDE, DEMO] = ['#fff', '#111', '#d5d2e3', '#cfc4ee', '#ffb703'];
 const RAINBOW = ['#ff5d8f', '#ffb703', '#43d17a', '#3fa7ff', '#a66cff'];
 
@@ -19,6 +21,7 @@ let round = null; // current round, null in the menu
 let cell = 0; // canvas pixels per grid pixel
 const pointers = new Map(); // pointerId -> last grid pixel touched
 let lastEval = 0;
+let settle; // timer for judging a digit
 
 /* ---------- rounds ---------- */
 
@@ -93,6 +96,7 @@ function speakTarget() {
 
 function newRound() {
   clearTimeout(round?.timer);
+  clearTimeout(settle);
   confetti.replaceChildren();
   const t = chooseTarget();
   buildPicture(t);
@@ -136,13 +140,16 @@ function setLevel(p) {
   pic.style.setProperty('--lvl', q);
 }
 
-function evaluate() {
+/** `final` = the child has paused, so a digit may now be judged. */
+function evaluate(final = false) {
   const r = round;
   if (!r || r.done) return;
   lastEval = performance.now();
   const sc = judge(r.target, [...r.black.values()]);
   setLevel(sc.progress);
-  if (sc.done && !pointers.size) { // let the child finish the stroke first
+  // Letters go by the template; digits by the handwriting model, with the template only driving the picture.
+  const done = r.kind === 'digit' ? final && looksLike(+r.ch, [...r.black.values()]) : sc.done;
+  if (done && !pointers.size) { // let the child finish the stroke first
     r.perfect = rasterise(r.target.strokes, sc.fit); // where, and as big as, the child drew it
     celebrate();
   }
@@ -220,6 +227,7 @@ function paint(e) {
 
 cv.addEventListener('pointerdown', (e) => {
   if (!round || round.done) return;
+  clearTimeout(settle);
   cv.setPointerCapture(e.pointerId);
   paint(e);
 });
@@ -233,6 +241,8 @@ const lift = (e) => {
   if (!pointers.delete(e.pointerId) || !round) return;
   round.lastTouch = performance.now();
   evaluate();
+  clearTimeout(settle);
+  if (!pointers.size) settle = setTimeout(() => evaluate(true), SETTLE_MS);
 };
 cv.addEventListener('pointerup', lift);
 cv.addEventListener('pointercancel', lift);
@@ -249,6 +259,7 @@ function start(m) {
 
 function toMenu() {
   clearTimeout(round?.timer);
+  clearTimeout(settle);
   round = null;
   stopSpeech();
   confetti.replaceChildren();
@@ -261,6 +272,7 @@ back.addEventListener('click', toMenu);
 skip.addEventListener('click', newRound);
 wipe.addEventListener('click', () => {
   if (!round || round.done) return;
+  clearTimeout(settle);
   round.black.clear();
   pointers.clear();
   round.lastTouch = performance.now();

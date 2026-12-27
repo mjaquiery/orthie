@@ -14,7 +14,9 @@ Pixel-drawing letters and numbers for a toddler on an iPad (landscape). Plain st
 ## Code
 - `js/glyphs.js` single-stroke skeletons for A-Z, a-z, 0-9. Stroke order and direction are ignored when scoring.
 - `js/pixels.js` grid sizes, turning strokes into pixels, and the limit on how many pixels may be black.
-- `js/score.js` coverage (outline near ink) and precision (ink near outline), maximised over position and size (0.6x to 1.4x the guide). Thresholds at the top.
+- `js/recognise.js` decides whether a digit is right: a small neural network (30 KB, runs on the device) asked "could this be the target?". `MIN_PROB` and `MIN_SHARE` set how generous it is.
+- `js/digit-model.js` its weights, made by `tools/train_digits.py` from MNIST. Retrain if the digit grid changes size.
+- `js/score.js` the template matcher: decides letters, and drives the picture's excitement for both. Coverage (outline near ink) and precision (ink near outline), maximised over position and size (0.6x to 1.4x the guide). Thresholds at the top.
 - `js/data.js` words/emoji per letter, spoken sounds, counting themes.
 - `js/audio.js` browser speech synthesis plus a WebAudio chime.
 - `js/main.js` rounds, canvas drawing, input.

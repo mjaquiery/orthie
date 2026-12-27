@@ -5,3 +5,4 @@
 
 2026-12-27:
 - replaced the freehand tracing pad with a tap/drag pixel grid (20x30 letters, 8x12 digits); rough, to test the concept
+- digits are now judged by a small handwriting model trained on MNIST; letters still use the template matcher
