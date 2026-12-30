@@ -32,6 +32,11 @@
       <section id="right">
         <div id="pad"><canvas id="ink"></canvas></div>
       </section>
+      <button id="tune" aria-label="Grid and brush size">⚙️</button>
+      <div id="look" hidden>
+        <span>Grid</span><button data-cols="-1" aria-label="Coarser grid">−</button><b id="cols"></b><button data-cols="1" aria-label="Finer grid">+</button>
+        <span>Brush</span><button data-brush="-1" aria-label="Thinner brush">−</button><b id="brush"></b><button data-brush="1" aria-label="Thicker brush">+</button>
+      </div>
       <button id="wipe" aria-label="Wipe clean">🧽</button>
       <button id="skip" aria-label="Next" hidden>⏭</button>
     </div>

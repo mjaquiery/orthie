@@ -1,6 +1,7 @@
 import { GLYPHS } from './glyphs.js';
-import { GRIDS, line, rasterise, makePixelTarget, judge } from './pixels.js';
-import { looksLike } from './recognise.js';
+import { GRIDS, PAD_H, stamp, trace, toPad, makePixelTarget, judge } from './pixels.js';
+import { bounds } from './score.js';
+import { looksLike, withoutDabs } from './recognise.js';
 import { WORDS, SOUNDS, NUMBER_WORDS, COUNT_THEMES, BLOCK_COLOURS } from './data.js';
 import { speak, stopSpeech, unlockAudio, chime } from './audio.js';
 
@@ -18,8 +19,18 @@ const RAINBOW = ['#ff5d8f', '#ffb703', '#43d17a', '#3fa7ff', '#a66cff'];
 
 let mode;
 let round = null; // current round, null in the menu
+// How the pad looks; changing these never changes how a drawing is judged.
+const COLS = [20, 30, 40, 50, 60, 80, 100];
+const BRUSHES = [0.025, 0.05, 0.075, 0.1, 0.125, 0.15, 0.2]; // of the pad's width
+const look = { cols: 40, brush: 0.1 };
+try {
+  const saved = JSON.parse(localStorage.getItem('orthie-look'));
+  if (COLS.includes(saved?.cols) && BRUSHES.includes(saved?.brush)) Object.assign(look, saved);
+} catch {} // nothing saved, or storage is off
+
 let cell = 0; // canvas pixels per grid pixel
-const pointers = new Map(); // pointerId -> last grid pixel touched
+let blank; // the empty grid, drawn once
+const pointers = new Map(); // pointerId -> stroke being drawn
 let lastEval = 0;
 let settle; // timer for judging a digit
 
@@ -54,8 +65,8 @@ function buildPicture(t) {
       return d;
     };
   }
-  const size = n <= 1 ? 42 : n === 2 ? 30 : n <= 4 ? 24 : n <= 6 ? 20 : 17; // vh
-  pic.style.setProperty('--s', size + 'vh');
+  const [vh, vw] = n <= 1 ? [42, 28] : n === 2 ? [30, 26] : n <= 4 ? [24, 13] : n <= 6 ? [20, 13] : [17, 8.5]; // fits beside the pad
+  pic.style.setProperty('--s', `min(${vh}vh, ${vw}vw)`);
   pic.classList.toggle('empty', n === 0);
   for (let i = 0; i < n; i++) {
     const d = make();
@@ -107,7 +118,7 @@ function newRound() {
   skip.hidden = true;
   pointers.clear();
   wipe.hidden = false;
-  round = { ...t, target: makePixelTarget(GLYPHS[t.ch], GRIDS[t.kind]), black: new Map(), lastTouch: performance.now(), guideShown: false, guideA: 0, done: false, lvl: 0 };
+  round = { ...t, target: makePixelTarget(GLYPHS[t.ch], GRIDS[t.kind]), path: [], black: new Map(), lastTouch: performance.now(), guideShown: false, guideA: 0, done: false, lvl: 0 };
   layout();
   speakTarget();
 }
@@ -145,25 +156,54 @@ function evaluate(final = false) {
   const r = round;
   if (!r || r.done) return;
   lastEval = performance.now();
-  const sc = judge(r.target, [...r.black.values()]);
+  const sc = judge(r.target, trace(r.path, r.target.grid));
   setLevel(sc.progress);
   // Letters go by the template; digits by the handwriting model, with the template only driving the picture.
-  const done = r.kind === 'digit' ? final && looksLike(+r.ch, [...r.black.values()]) : sc.done;
+  const done = r.kind === 'digit' ? final && looksLike(+r.ch, r.path) : sc.done;
   if (done && !pointers.size) { // let the child finish the stroke first
-    r.perfect = rasterise(r.target.strokes, sc.fit); // where, and as big as, the child drew it
+    // Where, and as big as, the child drew it.
+    r.fit = r.kind === 'digit' ? fitBox(r) : sc.fit;
+    restamp();
     celebrate();
   }
 }
 
 /* ---------- drawing surface ---------- */
 
+/** Put the target over the child's drawing by matching height and centre. */
+function fitBox({ path, target: { b, grid } }) {
+  const ink = bounds(withoutDabs(path));
+  const m = (ink.h * grid.cols) / b.h;
+  const at = (min, size) => (min + size / 2) * grid.cols - 0.5;
+  return { m, tx: at(ink.minX, ink.w) - (b.minX + b.w / 2) * m, ty: at(ink.minY, ink.h) - (b.minY + b.h / 2) * m };
+}
+
+const put = (cells) => cells.forEach((p) => round.black.set(p.join(), p));
+
+/** Work out every pixel again from the strokes. */
+function restamp() {
+  const { strokes, grid } = round.target;
+  round.guide = stamp(toPad(strokes, grid), look.cols, look.brush);
+  round.perfect = round.fit && stamp(toPad(strokes, grid, round.fit), look.cols, look.brush);
+  round.black.clear();
+  put(stamp(round.path, look.cols, look.brush));
+}
+
 function layout() {
   if (!round) return;
-  const { cols, rows } = round.target.grid;
+  const { cols } = look;
+  const rows = cols * PAD_H;
   // Whole-number cells, so every grid pixel is exactly the same size and stays crisp.
   cell = Math.max(1, Math.floor((pad.clientHeight * Math.min(window.devicePixelRatio || 1, 2)) / rows));
   cv.width = cols * cell;
   cv.height = rows * cell;
+  blank = Object.assign(document.createElement('canvas'), { width: cv.width, height: cv.height });
+  const g = blank.getContext('2d');
+  g.fillStyle = GRID;
+  g.fillRect(0, 0, cv.width, cv.height);
+  g.fillStyle = WHITE;
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) g.fillRect(x * cell, y * cell, cell - 1, cell - 1);
+  restamp();
 }
 
 function fillCell([x, y], colour) {
@@ -178,10 +218,8 @@ function frame(now) {
   lastFrame = now;
   const r = round;
   if (!r || !cell) return;
-  const { grid, cells } = r.target;
-  ctx.fillStyle = GRID;
-  ctx.fillRect(0, 0, cv.width, cv.height);
-  for (let y = 0; y < grid.rows; y++) for (let x = 0; x < grid.cols; x++) fillCell([x, y], WHITE);
+  const cells = r.guide;
+  ctx.drawImage(blank, 0, 0);
 
   if (r.done) {
     // The child's pixels give way to a perfect rainbow version, drawn pixel by pixel.
@@ -189,7 +227,7 @@ function frame(now) {
     ctx.globalAlpha = Math.max(0, 1 - t / 0.8);
     for (const p of r.black.values()) fillCell(p, BLACK);
     ctx.globalAlpha = 1;
-    r.perfect.slice(0, Math.ceil((t / 0.8) * r.perfect.length)).forEach((p) => fillCell(p, RAINBOW[Math.floor(p[1] / (grid.rows / 10) + t * 6) % RAINBOW.length]));
+    r.perfect.slice(0, Math.ceil((t / 0.8) * r.perfect.length)).forEach((p) => fillCell(p, RAINBOW[Math.floor(p[1] / (look.cols * 0.15) + t * 6) % RAINBOW.length]));
     return;
   }
 
@@ -208,20 +246,13 @@ function frame(now) {
 
 /* ---------- input ---------- */
 
-const cellAt = (e) => {
-  const rect = cv.getBoundingClientRect();
-  const { cols, rows } = round.target.grid;
-  return [Math.floor(((e.clientX - rect.left) / rect.width) * cols), Math.floor(((e.clientY - rect.top) / rect.height) * rows)];
-};
-
-/** Turn everything between the last touched pixel and this one black. */
+/** Add to the stroke, and turn the pixels under the brush black. */
 function paint(e) {
-  const { cols, rows } = round.target.grid;
-  const to = cellAt(e);
-  for (const p of line(pointers.get(e.pointerId) ?? to, to)) {
-    if (p[0] >= 0 && p[1] >= 0 && p[0] < cols && p[1] < rows) round.black.set(p.join(), p);
-  }
-  pointers.set(e.pointerId, to);
+  const rect = cv.getBoundingClientRect();
+  const clamp = (v, max) => Math.min(max, Math.max(0, v));
+  const stroke = pointers.get(e.pointerId);
+  stroke.push([clamp((e.clientX - rect.left) / rect.width, 1), clamp((e.clientY - rect.top) / rect.width, PAD_H)]);
+  put(stamp([stroke.slice(-2)], look.cols, look.brush));
   round.lastTouch = performance.now();
 }
 
@@ -229,6 +260,9 @@ cv.addEventListener('pointerdown', (e) => {
   if (!round || round.done) return;
   clearTimeout(settle);
   cv.setPointerCapture(e.pointerId);
+  const stroke = [];
+  round.path.push(stroke);
+  pointers.set(e.pointerId, stroke);
   paint(e);
 });
 cv.addEventListener('pointermove', (e) => {
@@ -274,10 +308,29 @@ wipe.addEventListener('click', () => {
   if (!round || round.done) return;
   clearTimeout(settle);
   round.black.clear();
+  round.path = [];
   pointers.clear();
   round.lastTouch = performance.now();
   setLevel(0);
 });
 pic.addEventListener('click', () => round && !round.done && speakTarget());
+
+/* ---------- grid and brush controls, for trying out sizes ---------- */
+
+const step = (list, value, by) => list[Math.min(list.length - 1, Math.max(0, list.indexOf(value) + by))];
+function setLook(change) {
+  Object.assign(look, change);
+  try {
+    localStorage.setItem('orthie-look', JSON.stringify(look));
+  } catch {}
+  $('cols').textContent = `${look.cols}×${look.cols * PAD_H}`;
+  $('brush').textContent = `${+(look.brush * look.cols).toFixed(1)} px`;
+  layout();
+}
+for (const b of $('look').querySelectorAll('[data-cols]')) b.addEventListener('click', () => setLook({ cols: step(COLS, look.cols, +b.dataset.cols) }));
+for (const b of $('look').querySelectorAll('[data-brush]')) b.addEventListener('click', () => setLook({ brush: step(BRUSHES, look.brush, +b.dataset.brush) }));
+$('tune').addEventListener('click', () => ($('look').hidden = !$('look').hidden));
+setLook({});
+
 new ResizeObserver(layout).observe(pad);
 requestAnimationFrame(frame);

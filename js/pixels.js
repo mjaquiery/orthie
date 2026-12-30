@@ -1,6 +1,10 @@
-// The pixel grid. Everything is in cell units: [col, row] is the centre of a pixel.
-import { bounds, makeTarget, score } from './score.js';
+// The pixel grid. The finger's path is kept in pad units (x 0..1, y 0..1.5) and turned into pixels twice:
+// thick ones on the grid the child sees (any size), thin ones on a fixed coarse grid (GRIDS) for judging.
+import { bounds, densify, makeTarget, score } from './score.js';
 
+export const PAD_H = 1.5; // the pad is 2:3
+
+// Judging grids; [col, row] is the centre of a pixel.
 export const GRIDS = {
   letter: { cols: 20, rows: 30, margin: 3 },
   digit: { cols: 8, rows: 12, margin: 1 },
@@ -34,6 +38,28 @@ export function makePixelTarget(glyph, grid) {
   const target = makeTarget(glyph.map((s) => s.map(([x, y]) => [ox + x * scale, oy + y * scale])));
   return { ...target, grid, cells: rasterise(target.strokes) };
 }
+
+/** Judging-grid strokes, optionally moved and scaled, in pad units. */
+export const toPad = (strokes, { cols }, { m, tx, ty } = { m: 1, tx: 0, ty: 0 }) =>
+  strokes.map((s) => s.map(([x, y]) => [(x * m + tx + 0.5) / cols, (y * m + ty + 0.5) / cols]));
+
+/** Pixels a round brush covers along the strokes, in drawing order. `brush` is its width in pad units. */
+export function stamp(strokes, cols, brush) {
+  const rows = cols * PAD_H;
+  const r = (brush * cols) / 2;
+  const seen = new Map();
+  const add = (x, y) => x >= 0 && y >= 0 && x < cols && y < rows && seen.set(`${x},${y}`, [x, y]);
+  for (const [u, v] of densify(strokes, 0.5 / cols)) {
+    const [cx, cy] = [u * cols, v * cols];
+    add(Math.floor(cx), Math.floor(cy)); // however thin the brush, the pixel under the finger
+    for (let y = Math.floor(cy - r); y <= cy + r; y++)
+      for (let x = Math.floor(cx - r); x <= cx + r; x++) if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r) add(x, y);
+  }
+  return [...seen.values()];
+}
+
+/** The one-pixel-wide trace of the finger on a judging grid. */
+export const trace = (path, { cols }) => stamp(path, cols, 0);
 
 /** How well do the black pixels (array of [col, row]) make the target? */
 export function judge(target, black) {

@@ -53,13 +53,20 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
 .block b { position: absolute; left: 50%; bottom: 14%; width: .3em; height: calc(.05em + var(--lvl) * .14em); transform: translateX(-50%); background: #5a1a2a; border-radius: 0 0 .3em .3em; }
 
 /* buttons */
-#back, #skip, #wipe {
+#back, #skip, #wipe, #tune {
   position: fixed; z-index: 10; width: 12vh; height: 12vh; min-width: 64px; min-height: 64px; border-radius: 50%;
   background: #fff; font-size: 6vh; box-shadow: 0 .8vh 0 #b8c8d0;
 }
 #back { top: calc(2vh + env(safe-area-inset-top)); left: calc(2vw + env(safe-area-inset-left)); }
 #wipe { top: calc(3vh + env(safe-area-inset-top)); right: calc(2vw + env(safe-area-inset-right)); }
 #skip { bottom: calc(3vh + env(safe-area-inset-bottom)); right: calc(2vw + env(safe-area-inset-right)); animation: breathe 1s ease-in-out infinite; }
+#tune { top: calc(2vh + env(safe-area-inset-top)); left: calc(4vw + max(12vh, 64px) + env(safe-area-inset-left)); opacity: .6; }
+#look {
+  position: fixed; z-index: 10; top: calc(4vh + max(12vh, 64px) + env(safe-area-inset-top)); left: calc(2vw + env(safe-area-inset-left));
+  display: grid; grid-template-columns: auto 48px 84px 48px; gap: 8px; align-items: center; text-align: center;
+  padding: 12px; border-radius: 16px; background: #fff; box-shadow: 0 .8vh 0 #b8c8d0; font-size: 18px;
+}
+#look button { width: 48px; height: 48px; border-radius: 12px; background: #e6e3f3; color: #34315a; font-size: 24px; }
 #back:active, #skip:active, #wipe:active { transform: translateY(.6vh); }
 
 #confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
