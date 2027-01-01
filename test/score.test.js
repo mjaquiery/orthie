@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GLYPHS } from '../js/glyphs.js';
 import { WORDS, SOUNDS } from '../js/data.js';
+import { GRIDS, makePixelTarget, rasterise, judge, toPad, trace, stamp } from '../js/pixels.js';
 import { makeTarget, score, densify } from '../js/score.js';
 
 let seed = 1;
@@ -35,4 +36,25 @@ test('every letter has glyphs, sounds and words; every digit has a glyph', () =>
     for (const [w] of WORDS[c]) assert.equal(w[0], c, `${w} starts with ${c}`);
   }
   for (const d of '0123456789') assert.ok(GLYPHS[d], d);
+});
+
+for (const [ch, strokes] of Object.entries(GLYPHS)) {
+  test(`pixels ${ch}: guide fits the grid and completes; a third of it or a full grid does not`, () => {
+    const grid = GRIDS[/\d/.test(ch) ? 'digit' : 'letter'];
+    const t = makePixelTarget(strokes, grid);
+    assert.ok(t.cells.every(([x, y]) => x >= 0 && y >= 0 && x < grid.cols && y < grid.rows), 'in the grid');
+    assert.ok(judge(t, t.cells).done, 'guide pixels');
+    assert.ok(judge(t, trace(toPad(t.strokes, grid), grid)).done, 'finger following the guide');
+    assert.ok(judge(t, rasterise(t.strokes, { m: 0.75, tx: 1, ty: 1 })).done, 'smaller, elsewhere');
+    assert.ok(!judge(t, t.cells.slice(0, Math.floor(t.cells.length / 3))).done, 'a third of it');
+    const full = Array.from({ length: grid.cols * grid.rows }, (_, i) => [i % grid.cols, Math.floor(i / grid.cols)]);
+    assert.ok(!judge(t, full).done, 'full grid');
+  });
+}
+
+test('brush: a dot is round and as wide as asked, a thin one still marks a pixel', () => {
+  const dot = stamp([[[0.5, 0.75]]], 40, 0.1);
+  assert.equal(new Set(dot.map((p) => p[0])).size, 4);
+  assert.equal(dot.length, 12); // 4x4 without its corners
+  assert.equal(stamp([[[0.5, 0.75]]], 40, 0).length, 1);
 });

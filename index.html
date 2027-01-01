@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Orthie</title>
-    <meta name="description" content="Trace letters and numbers with a friendly picture to cheer you on." />
+    <meta name="description" content="Draw letters and numbers with a friendly picture to cheer you on." />
     <meta name="theme-color" content="#7fd1f0" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -32,6 +32,12 @@
       <section id="right">
         <div id="pad"><canvas id="ink"></canvas></div>
       </section>
+      <button id="tune" aria-label="Grid and brush size">⚙️</button>
+      <div id="look" hidden>
+        <span>Grid</span><button data-cols="-1" aria-label="Coarser grid">−</button><b id="cols"></b><button data-cols="1" aria-label="Finer grid">+</button>
+        <span>Brush</span><button data-brush="-1" aria-label="Thinner brush">−</button><b id="brush"></b><button data-brush="1" aria-label="Thicker brush">+</button>
+      </div>
+      <button id="wipe" aria-label="Wipe clean">🧽</button>
       <button id="skip" aria-label="Next" hidden>⏭</button>
     </div>
     <button id="back" aria-label="Back to menu" hidden>🏠</button>
